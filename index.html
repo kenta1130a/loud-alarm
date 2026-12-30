@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0e14">
+<title>超大音量アラーム</title>
+<script>
+'use strict';
+// オーナー設定。0 なら緊急停止ボタンを作らない。'choose' の初回は白黒。
+const EMERGENCY_STOP_SEC = 5;
+const FLASH_STYLE = 'choose';  // 'strobe' | 'slow' | 'choose'
+</script>
+<style>
+  :root {
+    color-scheme:dark; --night:#0b0e14; --panel:#191e28; --line:#343b49;
+    --ink:#fafbff; --muted:#b2baca; --amber:#ffca66; --green:#74e5b1; --red:#ff9898;
+    font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif;
+    -webkit-text-size-adjust:100%; font-variant-numeric:tabular-nums;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent }
+  [hidden] { display:none !important }
+  html,body { margin:0; background:var(--night); color:var(--ink); overscroll-behavior:none }
+  body { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none }
+  main {
+    position:fixed; inset:0; overflow:auto; overscroll-behavior:contain;
+    padding:max(18px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right))
+            max(24px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));
+    display:flex; flex-direction:column;
+  }
+  .wrap { width:100%; max-width:480px; margin:0 auto; flex:none }
+  .center { margin:auto; text-align:center }
+  h1,h2,p,ul,dl,dd { margin:0 }
+  h1 { display:flex; gap:11px; align-items:center; font-size:clamp(21px,6vw,26px); letter-spacing:.025em }
+  h1 svg { color:var(--amber); flex:none }
+  h2,.label { font-weight:700; font-size:16px; line-height:1.55 }
+  p,li { line-height:1.6; overflow-wrap:anywhere }
+  .small { font-size:14px; color:var(--muted) }
+  button,input { font:inherit; border:0; -webkit-appearance:none; appearance:none; color:inherit; min-width:0 }
+  button { display:block; width:100%; min-height:62px; padding:11px 9px;
+    color:#211709; background:var(--amber); font-size:21px; font-weight:750;
+    border-radius:17px; touch-action:manipulation; cursor:pointer }
+  button:active { filter:brightness(.8) }
+  button:focus-visible,input:focus-visible { outline:3px solid #9bceff; outline-offset:3px }
+  button:disabled { background:#2d323d; color:#a1aabb; cursor:default }
+  button.sub { background:#272e3a; color:var(--ink); min-height:54px; font-size:17px }
+  .stack { display:grid; gap:14px }
+  .panel { background:var(--panel); border-radius:24px; padding:18px }
+  .timebox { text-align:center; padding:16px 10px; background:linear-gradient(155deg,#252a36,#171c26); border:1px solid var(--line) }
+  .timebox label { font-size:15px; color:var(--muted) }
+  input[type=time] { display:block; width:100%; text-align:center; background:transparent; padding:0;
+    font-size:clamp(50px,16vw,78px); font-weight:700; line-height:1.3; min-height:76px; font-variant-numeric:tabular-nums }
+  input[type=time]::-webkit-date-and-time-value { text-align:center; margin:0 auto }
+  #setupInfo,#armTarget,#armLeft { font-size:clamp(21px,5.9vw,27px); font-weight:750; line-height:1.38; white-space:pre-line }
+  #setupInfo { color:var(--amber); margin-top:3px }
+  .label { display:flex; align-items:baseline; justify-content:space-between; margin:0 2px 7px }
+  .label small { font-weight:400; color:var(--muted) }
+  .row { display:flex; gap:5px; background:var(--panel); border-radius:16px; padding:4px }
+  .row button { min-height:46px; border-radius:13px; font-size:16px; padding:8px 2px; background:transparent; color:var(--muted) }
+  .row button[aria-pressed=true] { background:#384152; color:var(--ink); box-shadow:0 1px 4px #0004 }
+  #btnSet { font-size:23px }
+  .guide { border-top:1px solid var(--line); padding:14px 1px 0 }
+  .guide ul { font-size:15px; color:#d1d7e0; padding-left:1.25em; margin-top:7px }
+  .guide li+li { margin-top:5px }
+  .guide li::marker { color:var(--amber) }
+  .guide b { color:var(--ink) }
+  .download { display:block; color:var(--amber); font-size:16px; font-weight:700;
+    padding:12px 0; text-underline-offset:4px; -webkit-touch-callout:default }
+  .ok { color:var(--green) }
+  .mid { color:var(--amber) }
+  .ng { color:var(--red) }
+  .status { display:grid; grid-template-columns:auto 1fr; gap:10px 14px; text-align:left; font-size:16px }
+  dt { color:var(--muted) }
+  dd { font-weight:700; text-align:right }
+  #armClock { font-weight:650; color:#949eaf; font-size:clamp(60px,20vw,94px); line-height:1.2 }
+  #armBox { transition:transform 2s; padding:8px 0 }
+  #armLeft { color:var(--amber) }
+  #armWarn,#recMsg { white-space:pre-line }
+  #armWarn { color:var(--red); font-size:15px; text-align:left }
+  #armState,#ringTitle,#recTitle,.big { font-weight:800; font-size:clamp(26px,7vw,36px); line-height:1.35 }
+  .hold { position:relative; overflow:hidden; touch-action:none }
+  .hold span { position:relative }
+  .hold::before { content:""; position:absolute; inset:0; background:#ffffff38; transform-origin:left; transform:scaleX(var(--progress,0)) }
+  #emergency { margin-top:32px; border-top:1px solid var(--line); padding-top:18px }
+  #emergency button { background:#201419; color:#ffb3b3; border:1px solid #bc676d; font-size:16px; min-height:52px }
+  #active.strobe { animation:strobe .5s steps(1,end) infinite }
+  #active.slow { animation:slow 2.5s ease-in-out infinite }
+  @keyframes strobe { 0% { background:#fff } 50% { background:#000 } }
+  @keyframes slow { 0%,100% { background:#080b11 } 50% { background:#faf7e9 } }
+  #active.interrupted { background:#a31524; animation:none }
+  #active.interrupted .center { margin-block:auto }
+  #active.interrupted #armClock { display:none }
+  #alerts { flex:none; background:#a31524; color:white; padding:12px; margin-bottom:12px; border-radius:16px }
+  #interruption { display:grid; grid-template-columns:1fr auto; gap:4px 10px; align-items:center }
+  #interruption h2 { font-size:17px }
+  #restoreMsg,#fault { font-size:14px; line-height:1.45 }
+  #btnRestore { grid-column:2; grid-row:1/3; min-height:54px; font-size:17px; color:#83101a; background:#fff }
+  #active.interrupted #btnRestore { grid-column:1/-1; grid-row:auto; min-height:72px; font-size:25px }
+  #active.interrupted #interruption { grid-template-columns:1fr }
+  #fault { font-weight:750 }
+  #interruption:not([hidden]) + #fault { margin-top:8px }
+  #ring,#recover,#math { background:var(--night); border:2px solid #586174 }
+  #ringTitle { color:var(--amber); font-size:clamp(34px,10vw,52px) }
+  #ringTime { font-size:clamp(54px,16vw,82px); font-weight:750; line-height:1.1 }
+  #btnSnooze { min-height:76px; font-size:clamp(17px,5vw,22px) }
+  #btnStop,#btnSnoozeStop { min-height:66px; background:#333c4c; color:#fff; font-size:20px }
+  #ringWarn { color:var(--red); font-weight:700 }
+  #math { gap:8px; padding:14px }
+  #prob,#ans { font-size:clamp(36px,11vw,54px); font-weight:800; line-height:1.25 }
+  #ans { min-height:1.3em; background:var(--panel); border-radius:14px; color:var(--amber) }
+  #mathMsg { font-size:16px; min-height:1.5em; line-height:1.45 }
+  .pad { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px }
+  .pad button { min-height:clamp(48px,8dvh,70px); background:#2b3240; color:#fff; font-size:26px; padding:6px; border-radius:12px }
+  .pad button.go { color:#11241d; background:var(--green); font-size:21px }
+  #mathBack { font-size:16px; min-height:46px }
+  @media (max-height:680px) {
+    .stack { gap:10px } .panel { padding:13px } #math { gap:5px; padding:9px }
+    #emergency { margin-top:20px; padding-top:10px } .pad { gap:5px }
+  }
+</style>
+</head>
+<body>
+<main id="setup">
+  <div class="wrap stack">
+    <h1><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+      <circle cx="16" cy="17" r="11"/><path d="M16 10v7l5 3M3 8l5-5m16 0 5 5M9 26l-2 3m16-3 2 3"/>
+    </svg>超大音量アラーム</h1>
+    <div class="panel timebox">
+      <label for="time">鳴らす時刻</label>
+      <input id="time" type="time" value="06:30" required>
+      <div id="setupInfo"></div>
+    </div>
+    <div>
+      <div class="label" id="snoozeLabel">スヌーズ<small>最大3回</small></div>
+      <div class="row" role="group" aria-labelledby="snoozeLabel" id="snoozeRow">
+        <button data-min="3">3分</button><button data-min="5">5分</button><button data-min="10">10分</button>
+      </div>
+    </div>
+    <div id="flashChoice" hidden>
+      <div class="label" id="flashLabel">鳴るときの光<small>白黒は1秒に2回点滅</small></div>
+      <div class="row" role="group" id="flashRow" aria-labelledby="flashLabel">
+        <button data-style="strobe">白黒の点滅</button><button data-style="slow">ゆっくり明暗</button>
+      </div>
+    </div>
+    <p class="small" id="fixedFlash" hidden></p>
+    <button id="btnSet">セット</button>
+    <button id="btnTest" class="sub">10秒後にテスト</button>
+    <p class="small">テストは音量30%から3秒で全開になります。本番は最初から全開です。耳から離し、本体の音量を下げて試してください。通常の停止には計算が2問あります。</p>
+    <div class="panel">
+      <h2>時計アプリで使う</h2>
+      <a class="download" href="alarm.m4a" download="alarm.m4a">アラーム音（alarm.m4a）をダウンロード</a>
+      <p class="small">iOS 26以上では「ファイル」→ alarm.m4aを長押し →「共有」→「着信音として使用」。時計アプリのアラームでこの音を選び、マナーモード・画面ロックのまま試してください。</p>
+    </div>
+    <div class="guide">
+      <h2>寝る前の確認</h2>
+      <ul>
+        <li><b>時計アプリのアラームも必ずセット。</b>実機テストに合格するまで今のアラームも残してください。</li>
+        <li>Bluetoothイヤホンとの接続を切り、寝る前に一度テスト。音量と出力先を確認してください。</li>
+        <li>充電し、低電力モードをオフに。このページを開いたまま画面を消さないでください。ロックや通話で音が止まることがあります。</li>
+        <li>音を取り込んだら電話の着信音が変わっていないか確認。Face IDの「注視認識機能」で音が小さくなることがあります。</li>
+      </ul>
+    </div>
+    <div class="panel small" id="env"></div>
+  </div>
+</main>
+
+<main id="active" hidden>
+  <div id="alerts" class="wrap" hidden>
+    <div id="interruption" role="alert" hidden>
+      <h2 id="interruptTitle">音が中断しています</h2>
+      <p id="restoreMsg"></p>
+      <button id="btnRestore">音を戻す</button>
+    </div>
+    <div id="fault" role="alert" hidden></div>
+  </div>
+  <div class="wrap center">
+    <section id="armed" class="panel stack" hidden>
+      <h2 id="armState" role="status"></h2>
+      <div id="armBox">
+        <div id="armClock"></div>
+        <div id="armTarget"></div>
+        <div id="armLeft"></div>
+      </div>
+      <dl class="panel status" id="armStatus">
+        <dt>音の予約</dt><dd id="waState"></dd>
+        <dt>再生の準備</dt><dd id="mediaState"></dd>
+        <dt>画面キープ</dt><dd id="wakeState"></dd>
+      </dl>
+      <p id="armWarn" hidden></p>
+      <p id="armTips" class="small"></p>
+      <button id="btnSnoozeStop" hidden>止める（計算2問）</button>
+      <button id="btnCancel" class="sub hold"><span>取り消す（2秒長押し）</span></button>
+    </section>
+    <section id="ring" class="panel stack" hidden>
+      <h2 id="ringTitle">起きて！</h2>
+      <div id="ringTime"></div>
+      <p id="ringStatus" class="small"></p>
+      <p id="ringWarn" role="alert" hidden></p>
+      <button id="btnSnooze">スヌーズ</button>
+      <button id="btnStop">止める（計算2問）</button>
+      <div id="emergency" hidden></div>
+    </section>
+    <section id="recover" class="panel stack" hidden>
+      <h2 id="recTitle" class="ng">再読み込みを検知</h2>
+      <p id="recMsg"></p>
+      <button id="btnRecover">もう一度セット</button>
+      <button id="btnRecoverCancel" class="sub hold"><span>取り消す（2秒長押し）</span></button>
+      <button id="btnRecoverHome" class="sub" hidden>音を鳴らさず取り消す（計算2問）</button>
+    </section>
+    <section id="math" class="panel stack" hidden>
+      <h2 id="mathProg"></h2>
+      <div id="prob"></div>
+      <div id="ans" aria-label="答え"></div>
+      <p id="mathMsg" role="status"></p>
+      <div class="pad" id="pad">
+        <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+        <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+        <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+        <button data-k="del" aria-label="1文字消す">⌫</button><button data-k="0">0</button><button data-k="ok" class="go">決定</button>
+      </div>
+      <button id="mathBack" class="sub">アラームに戻る</button>
+    </section>
+  </div>
+</main>
+
+<main id="missed" hidden>
+  <div class="wrap center stack">
+    <h2 class="big">前回のアラーム</h2>
+    <p id="missedMsg" role="status"></p>
+    <button id="btnMissedHome">設定画面に戻る</button>
+  </div>
+</main>
+
+<main id="done" hidden>
+  <div class="wrap center stack">
+    <h2 class="big">アラームを停止</h2>
+    <p id="doneMsg"></p>
+    <button id="btnAgain">同じ時刻にもう一度セット</button>
+    <button id="btnHome" class="sub">設定に戻る</button>
+  </div>
+</main>
+
+<script id="sound-gen">
+'use strict';
+const SoundGen = (() => {
+  const SR = 44100;
+  const TAU = Math.PI * 2;
+  const A3 = 1 / 6;                    // 3倍音の量（山がちょうど √3/2 に下がる）
+  const WAVE_PEAK = Math.sqrt(3) / 2;
+  const FLOOR = Math.pow(10, -20 / 20); // 区切りの谷（-20dB）。無音にしない
+  const DIP_RAMP = 0.012, DIP_HOLD = 0.003;
+  const PIP_OFF = 0.025, PIP_RAMP = 0.008;
+
+  function stepTrack(n, values, seg) {
+    const a = new Float64Array(n), L = values.length;
+    for (let i = 0; i < n; i++) a[i] = values[Math.floor(i / SR / seg) % L];
+    return a;
+  }
+  function smooth(x, ms) {
+    // np.hanning と同じ窓。5 ms = 220.5 サンプルは Python の偶数丸めで 220。
+    const k = ms === 5 ? 220 : Math.round(SR * ms / 1000);
+    const w = new Float64Array(k), out = new Float64Array(x.length);
+    let sum = 0;
+    for (let j = 0; j < k; j++) {
+      w[j] = 0.5 - 0.5 * Math.cos(TAU * j / (k - 1));
+      sum += w[j];
+    }
+    for (let j = 0; j < k; j++) w[j] /= sum;
+    const pad = new Float64Array(x.length + k * 2);
+    pad.fill(x[0], 0, k);
+    pad.set(x, k);
+    pad.fill(x[x.length - 1], k + x.length);
+    for (let i = 0; i < x.length; i++) {
+      const a = i + k - Math.floor(k / 2);
+      let v = 0;
+      for (let j = 0; j < k; j++) v += w[j] * pad[a + j];
+      out[i] = v;
+    }
+    return out;
+  }
+  function logGlide(n, pts) {
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = n > 1 ? i / (n - 1) : 0;
+      let j = 0;
+      while (j < pts.length - 2 && p > pts[j + 1][0]) j++;
+      const x0 = pts[j][0], f0 = pts[j][1], x1 = pts[j + 1][0], f1 = pts[j + 1][1];
+      const r = Math.min(1, Math.max(0, (p - x0) / (x1 - x0)));
+      out[i] = Math.exp(Math.log(f0) + (Math.log(f1) - Math.log(f0)) * r);
+    }
+    return out;
+  }
+  const ones = n => new Float64Array(n).fill(1);
+
+  // ---- 鳴り方6種類（[瞬間の周波数, 音の形 0〜1] を返す）----
+  function pips(n, freqs, rate = 8) {              // E ピピピ
+    const period = 1 / rate, f = smooth(stepTrack(n, freqs, period), 2), u = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = (i / SR) % period;
+      let v = 1;
+      if (t < PIP_OFF) v = 0;
+      else if (t < PIP_OFF + PIP_RAMP) v = 0.5 - 0.5 * Math.cos(Math.PI * (t - PIP_OFF) / PIP_RAMP);
+      else if (t > period - PIP_RAMP) v = 0.5 - 0.5 * Math.cos(Math.PI * (period - t) / PIP_RAMP);
+      u[i] = v;
+    }
+    return [f, u];
+  }
+  function buzzAlternate(n, pairs, seg = 0.2, beta = 1.4) {   // A 低いブザー交互
+    const fm = smooth(stepTrack(n, pairs.map(p => p[0]), seg), 5);
+    const fc = smooth(stepTrack(n, pairs.map(p => p[0] * p[1]), seg), 5);
+    const f = new Float64Array(n);
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      ph += fm[i];
+      f[i] = fc[i] + beta * fm[i] * Math.cos(TAU * ph / SR);
+    }
+    return [f, ones(n)];
+  }
+  function roughScream(n, path, fm = 70, dev = 210) {          // B ざらざら悲鳴
+    const fc = logGlide(n, path), f = new Float64Array(n);
+    for (let i = 0; i < n; i++) f[i] = fc[i] + dev * Math.cos(TAU * fm * i / SR);
+    return [f, ones(n)];
+  }
+  function trill(n, f1, f2, rate = 15) {                       // D トリル
+    return [smooth(stepTrack(n, [f1, f2], 1 / (2 * rate)), 2), ones(n)];
+  }
+  function whoop(n, count, from, to, harm = 5, beta = 1.0) {   // C サイレン
+    const per = Math.floor(n / count), fc0 = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const pos = i >= count * per ? 1 : (i % per) / per;
+      fc0[i] = from * Math.pow(to / from, pos);
+    }
+    const fc = smooth(fc0, 3), f = new Float64Array(n);
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      const fm = fc[i] / harm;
+      ph += fm;
+      f[i] = fc[i] + beta * fm * Math.cos(TAU * ph / SR);
+    }
+    return [f, ones(n)];
+  }
+  function melody(n, notes, noteSec = 0.125, fm = 70, dev = 180) {   // F 読めない並び
+    const f0 = smooth(stepTrack(n, notes, noteSec), 3);
+    const rough = smooth(stepTrack(n, [0, 1], noteSec), 6);
+    const f = new Float64Array(n);
+    for (let i = 0; i < n; i++) f[i] = f0[i] + rough[i] * dev * Math.cos(TAU * fm * i / SR);
+    return [f, ones(n)];
+  }
+
+  const MEL1 = [2770, 3300, 2470, 2940, 2200, 3300, 2770, 2470, 3110, 2200, 2940, 3300,
+                2470, 2770, 2200, 3110, 2940, 2470, 3300, 2770, 2200, 2940, 3110, 2470];
+  const MEL2 = [3110, 2200, 2940, 2470, 3300, 2770, 2200, 3110,
+                2470, 3300, 2940, 2200, 2770, 3110, 2470, 3300];
+  const PLAN = [
+    [1.5, 'E', n => pips(n, [3150])],
+    [3.0, 'A', n => buzzAlternate(n, [[520, 5], [650, 4]])],
+    [2.5, 'B', n => roughScream(n, [[0, 2500], [0.6, 3200], [1, 2700]])],
+    [2.0, 'D', n => trill(n, 2750, 3250, 15)],
+    [3.0, 'C', n => whoop(n, 5, 2000, 3150)],
+    [3.0, 'F', n => melody(n, MEL1)],
+    [2.5, 'B', n => roughScream(n, [[0, 3200], [1, 2400]], 55, 220)],
+    [3.0, 'A', n => buzzAlternate(n, [[650, 4], [520, 5]], 0.15, 1.5)],
+    [2.5, 'D', n => trill(n, 2450, 2900, 12)],
+    [2.5, 'C', n => whoop(n, 3, 3150, 2100)],
+    [2.0, 'F', n => melody(n, MEL2)],
+    [1.5, 'E', n => pips(n, [2640, 2960, 3320, 2960])],
+  ];
+
+  function phraseEnvelope(u) {   // ピピピ以外のフレーズの両端に -20dB の小さな谷
+    const n = u.length, h = Math.round(SR * DIP_HOLD), r = Math.round(SR * DIP_RAMP);
+    for (let i = 0; i < h; i++) { u[i] = 0; u[n - 1 - i] = 0; }
+    for (let i = 0; i < r; i++) {
+      const v = 0.5 - 0.5 * Math.cos(Math.PI * i / r);
+      u[h + i] *= v; u[n - h - 1 - i] *= v;
+    }
+    return u;
+  }
+
+  // ページでは AAC 変換を通さない。単一の警告音と同時でも 0.90 + 0.08 以内。
+  const ALARM_GAIN = 0.90, WARN_PEAK = 0.08;
+  const TEST_START = 0.30, TEST_RAMP_SEC = 3;
+  function buildAlarm() {
+    const N = Math.round(SR * 29.0), out = new Float32Array(N);
+    const fl0 = Math.round(SR * 0.070), fl1 = N - Math.round(SR * 0.060);
+    let acc = 0, a = 0, ph = 0;
+    for (const [dur, kind, make] of PLAN) {
+      acc += dur;
+      const b = Math.round(acc * SR), n = b - a;
+      let [f, u] = make(n);
+      if (kind === 'A' || (kind === 'D' && dur === 2.5)) {
+        const shift = smooth(stepTrack(n, [1, 0.85], 0.25), 5);
+        for (let i = 0; i < n; i++) f[i] *= shift[i];
+      }
+      if (kind !== 'E') u = phraseEnvelope(u);
+      for (let i = 0; i < n; i++) {
+        ph += f[i]; const angle = TAU * ph / SR;   // 位相は全体で1本（波が飛ばない）
+        const gi = a + i, fl = (gi < fl0 || gi >= fl1) ? 0 : FLOOR;
+        out[gi] = ALARM_GAIN * (Math.sin(angle) + A3 * Math.sin(3 * angle)) / WAVE_PEAK * (fl + (1 - fl) * u[i]);
+      }
+      a = b;
+    }
+    const r = Math.round(SR * PIP_RAMP);
+    for (let k = 0; k < r; k++) out[N - r + k] *= 0.5 + 0.5 * Math.cos(Math.PI * k / (r - 1));
+    out[0] = 0;
+    return out;
+  }
+
+  // 画面が消えたときの知らせ音：「ピンポーン」2回 → 約58秒ほぼ無音 →（くり返し）
+  function buildWarn(sr = 22050, sec = 60) {
+    const N = sr * sec, out = new Float32Array(N);
+    const notes = [[0.00, 1760, 0.5], [0.45, 1319, 0.9], [1.40, 1760, 0.5], [1.85, 1319, 0.9]];
+    for (const [st, fr, len] of notes) {
+      const s0 = Math.round(st * sr), n = Math.round(len * sr);
+      for (let i = 0; i < n && s0 + i < N; i++) {
+        const t = i / sr, env = Math.min(1, t / 0.008) * Math.exp(-t * 4.5), p = TAU * fr * t;
+        out[s0 + i] += env * (Math.sin(p) + 0.15 * Math.sin(3 * p));
+      }
+    }
+    let peak = 0;
+    for (let i = 0; i < N; i++) {
+      out[i] += (Math.random() * 2 - 1) / (32768 * WARN_PEAK);
+      peak = Math.max(peak, Math.abs(out[i]));
+    }
+    for (let i = 0; i < N; i++) out[i] *= WARN_PEAK / peak;
+    return out;
+  }
+  // iPhoneで <audio>.volume に頼らないため、テストの最初の1周だけ波形に反映する。
+  function buildTestIntro(data) {
+    const out = data.slice(), n = SR * TEST_RAMP_SEC;
+    for (let i = 0; i < n; i++) out[i] *= TEST_START + (1 - TEST_START) * i / n;
+    return out;
+  }
+  // 待機中に流し続ける「ほぼ無音」（耳には聞こえない）
+  function buildQuiet(sec = 2) {
+    const N = SR * sec, out = new Float32Array(N);
+    for (let i = 0; i < N; i++) out[i] = (Math.random() * 2 - 1) / 32768;
+    return out;
+  }
+  function wavBlob(x, sr) {
+    const n = x.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) {
+      let s = Math.round(x[i] * 32767);
+      if (s > 32767) s = 32767; else if (s < -32768) s = -32768;
+      v.setInt16(44 + i * 2, s, true);
+    }
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+  return { SR, TEST_START, TEST_RAMP_SEC, buildAlarm, buildWarn, buildTestIntro, buildQuiet, wavBlob };
+})();
+</script>
+<script>
+'use strict';
+(() => {
+  const $ = id => document.getElementById(id);
+  const KEY = 'loudAlarm.v1', SNOOZE_MAX = 3, MATH_NEED = 2;
+  const RECOVERY_LIMIT_MS = 60 * 60 * 1000;
+  const mediaFirst = !navigator.audioSession;
+  const S = {
+    mode: 'setup', target: 0, test: false, hhmm: '06:30', flash: 'strobe',
+    snoozeMin: 5, snoozeLeft: SNOOZE_MAX, snoozeUntil: 0, recovering: false,
+    events: [], lastTick: 0, hiddenAt: 0, math: false, mathOk: 0, input: '', problem: null
+  };
+  const snd = {
+    ctx: null, buf: null, data: null, wa: null, dirty: false, el: null, urls: {},
+    route: null, switched: false, bad: 0, sampleAt: 0, lastClock: 0, lastMedia: 0,
+    mediaMode: 'off', mediaError: false, playId: 0, stalled: false, mediaClock: -1,
+    mediaSampleAt: 0, ctxSince: null, mediaSince: null, warning: null, warnData: null,
+    warnBuffer: null, fault: false, lastResume: -Infinity
+  };
+  const wake = { lock: null, busy: false, lastTry: -Infinity, status: '未取得' };
+  const waiting = () => S.mode === 'armed' || S.mode === 'snoozing';
+  const pending = () => waiting() || S.mode === 'ringing';
+  const active = () => pending() && !S.recovering;
+  // スヌーズから再鳴動した直後に再読み込みされても、直近の予定時刻を使う。
+  const targetTime = () => S.mode === 'snoozing' || (S.mode === 'ringing' && S.snoozeUntil > S.target)
+    ? S.snoozeUntil : S.target;
+  const due = () => S.mode === 'ringing' || Date.now() >= targetTime();
+  const canCancel = () => S.mode === 'armed' && S.snoozeLeft === SNOOZE_MAX && !due();
+  const running = () => snd.ctx && snd.ctx.state === 'running';
+  const scheduled = () => !!(running() && !snd.dirty && snd.wa && snd.wa.whenWall === targetTime());
+  const mediaReady = () => !!(snd.el && !snd.el.paused && !snd.el.error && !snd.mediaError && snd.el.readyState >= 2);
+  const mediaOk = () => mediaReady() && !snd.stalled;
+  const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+  const pad = n => String(n).padStart(2, '0');
+  const fmtHM = t => pad(new Date(t).getHours()) + ':' + pad(new Date(t).getMinutes());
+  const fmtHMS = t => fmtHM(t) + ':' + pad(new Date(t).getSeconds());
+  const validTime = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+
+  function save() {
+    const { mode, target, test, hhmm, flash, snoozeMin, snoozeLeft, snoozeUntil } = S;
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ mode, target, test, hhmm, flash, snoozeMin, snoozeLeft, snoozeUntil }));
+    } catch (_) { addEvent('この端末では再読み込み後に復旧できません。'); }
+  }
+  function loadSaved() {
+    let v;
+    try { v = JSON.parse(localStorage.getItem(KEY)); } catch (_) { return; }
+    if (!v) return;
+    if (validTime(v.hhmm)) S.hhmm = v.hhmm;
+    if ([3, 5, 10].includes(v.snoozeMin)) S.snoozeMin = v.snoozeMin;
+    if (v.flash === 'slow') S.flash = 'slow';
+    if (!['armed','snoozing','ringing'].includes(v.mode) || !Number.isFinite(v.target)) return;
+    S.mode = v.mode;
+    S.target = v.target;
+    S.test = !!v.test;
+    S.snoozeLeft = Number.isInteger(v.snoozeLeft) ? Math.max(0, Math.min(SNOOZE_MAX, v.snoozeLeft)) : 0;
+    S.snoozeUntil = Number.isFinite(v.snoozeUntil) ? v.snoozeUntil : 0;
+    S.recovering = true;  // 保存された mode は変えず、タップまで音の部品を作らない。
+  }
+  function expireRecovery() {
+    if (!S.recovering || Date.now() - targetTime() <= RECOVERY_LIMIT_MS) return false;
+    const d = new Date(targetTime());
+    $('missedMsg').textContent = '前回のアラーム（' + (d.getMonth() + 1) + '月' + d.getDate() +
+      '日 ' + d.getHours() + '時' + pad(d.getMinutes()) + '分）は鳴らせませんでした。';
+    cancelHold();
+    S.recovering = S.math = false;
+    S.mode = 'missed';
+    save();
+    return true;
+  }
+  function addEvent(msg) {
+    if (S.events[0] !== msg) S.events.unshift(msg);
+    S.events.length = Math.min(S.events.length, 3);
+  }
+  function nextTarget(hhmm) {
+    const d = new Date(), [h, m] = hhmm.split(':').map(Number);
+    d.setHours(h, m, 0, 0);
+    if (+d <= Date.now()) d.setDate(d.getDate() + 1);
+    return +d;
+  }
+  function dayTime(t) {
+    const d = new Date(t), today = new Date();
+    const day = d.toDateString() === today.toDateString() ? '今日' : '明日';
+    return day + ' ' + d.getHours() + '時' + pad(d.getMinutes()) + '分';
+  }
+  function leftText(t) {
+    const sec = Math.max(0, Math.ceil((t - Date.now()) / 1000));
+    const minutes = Math.ceil(sec / 60);
+    return sec < 60 ? 'あと' + sec + '秒' : 'あと' + Math.floor(minutes / 60) + '時間' + pad(minutes % 60) + '分';
+  }
+
+  // ここでは波形だけを作る。AudioContext の生成はユーザー操作の中だけ。
+  function ensureSounds() {
+    if (!snd.data) snd.data = SoundGen.buildAlarm();
+    if (!snd.warnData) snd.warnData = SoundGen.buildWarn();
+    const url = (data, sr) => URL.createObjectURL(SoundGen.wavBlob(data, sr));
+    if (!snd.urls.alarm) snd.urls.alarm = url(snd.data, SoundGen.SR);
+    if (S.test && !snd.urls.intro) snd.urls.intro = url(SoundGen.buildTestIntro(snd.data), SoundGen.SR);
+    if (!snd.urls.warn) snd.urls.warn = url(snd.warnData, 22050);
+    if (!snd.urls.quiet) snd.urls.quiet = url(SoundGen.buildQuiet(), SoundGen.SR);
+  }
+  function setSession() {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {
+      addEvent('マナーモード対策を有効にできません。');
+    }
+  }
+  function unlock() {
+    setSession();
+    try {
+      if (!snd.ctx || snd.ctx.state === 'closed') {
+        waStop();
+        stopWarning();
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AC();
+        snd.ctx = ctx;
+        snd.buf = snd.warnBuffer = null;
+        ctx.onstatechange = () => {
+          if (active() && snd.ctx === ctx) checkContext();
+        };
+      }
+      resumeCtx(true);
+      const ctx = snd.ctx, src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, 22050);
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch (_) { addEvent('音の部品を起動できません。'); }
+    try {
+      ensureSounds();
+      if (snd.ctx && !snd.buf) {
+        const buf = snd.ctx.createBuffer(1, snd.data.length, SoundGen.SR);
+        buf.getChannelData(0).set(snd.data);
+        snd.buf = buf;
+      }
+    } catch (_) { addEvent('アラーム音を準備できません。'); }
+    if (!snd.el) {
+      const el = document.createElement('audio');
+      el.setAttribute('playsinline', '');
+      el.setAttribute('webkit-playsinline', '');
+      el.preload = 'auto';
+      el.loop = true;
+      el.addEventListener('ended', () => {
+        if (active() && snd.route === 'media' && el.ended && !el.loop) syncMedia();
+      });
+      el.addEventListener('pause', () => {
+        if (!active()) return;
+        setTimeout(() => { if (active() && el.paused) syncMedia(); }, 250);
+      });
+      el.addEventListener('error', () => { if (active() && el.error) { snd.mediaError = true; render(); } });
+      document.body.appendChild(el);
+      snd.el = el;
+    }
+  }
+  function resumeCtx(tap = false) {
+    const ctx = snd.ctx;
+    if (!ctx || ctx.state === 'closed' || (!tap && running())) return;
+    if (!running()) snd.dirty = true;
+    if (!tap && performance.now() - snd.lastResume < 900) return;
+    snd.lastResume = performance.now();
+    try {
+      Promise.resolve(ctx.resume()).then(() => {
+        if (active() && snd.ctx === ctx && running() && snd.dirty) checkContext();
+      }).catch(() => { if (active()) render(); });
+    } catch (_) { /* 次の監視と「音を戻す」で再試行 */ }
+  }
+
+  // alarm を要求できるのは route が media のときだけ。遅れて届く play の結果も世代で区別。
+  function setMedia(mode, force = false) {
+    const el = snd.el;
+    if (!el) return;
+    if (mode === 'off') {
+      snd.playId++;
+      snd.mediaMode = mode;
+      el.pause();
+      return;
+    }
+    if (!active() || (mode === 'alarm' && (snd.route !== 'media' || snd.wa))) return;
+    const introEnded = mode === 'alarm' && snd.mediaMode === mode && !el.loop && el.ended;
+    const changed = snd.mediaMode !== mode || !!el.error || introEnded;
+    if (!changed && !force && !el.paused && !snd.mediaError) return;
+    const id = ++snd.playId;
+    const fail = () => { if (snd.playId === id && active()) { snd.mediaError = true; render(); } };
+    try {
+      if (!snd.urls[mode]) { fail(); return; }
+      if (changed) {
+        el.pause();
+        snd.mediaMode = mode;
+        snd.mediaClock = -1;
+        snd.mediaSampleAt = performance.now();
+        snd.stalled = false;
+        const intro = mode === 'alarm' && S.test && !introEnded;
+        el.loop = !intro;
+        el.src = snd.urls[intro ? 'intro' : mode];
+      }
+      Promise.resolve(el.play()).then(() => {
+        if (snd.playId === id) snd.mediaError = false;
+      }, fail);
+    } catch (_) { fail(); }
+  }
+  function syncMedia(force = false) {
+    if (!active()) return;
+    const warn = waiting() && (document.hidden || snd.fault);
+    setMedia(snd.route === 'media' ? 'alarm' : (warn && !snd.warning ? 'warn' : 'quiet'), force);
+  }
+  function setMediaSession(title) {
+    if (!navigator.mediaSession) return;
+    try {
+      navigator.mediaSession.metadata = title ? new MediaMetadata({ title, artist: '超大音量アラーム' }) : null;
+      for (const action of ['play', 'pause', 'stop']) {
+        try { navigator.mediaSession.setActionHandler(action, title ? () => syncMedia(true) : null); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  // 予約音の出口だけを測る。確認音・警告音は計器に混ぜない。
+  function waStop() {
+    const w = snd.wa;
+    if (!w) return;
+    w.g.gain.value = 0;
+    try { w.src.stop(); } catch (_) {}
+    w.src.disconnect();
+    w.g.disconnect();
+    w.meter.disconnect();
+    snd.wa = null;
+  }
+  function waStartAt(whenWall, duringResume = false) {
+    waStop();
+    const ctx = snd.ctx;
+    if (!active() || snd.route === 'media' || !ctx || ctx.state === 'closed' ||
+        (!running() && !duringResume) || !snd.buf) return;
+    try {
+      const src = ctx.createBufferSource(), g = ctx.createGain(), meter = ctx.createAnalyser();
+      src.buffer = snd.buf;
+      src.loop = true;
+      g.gain.value = 1;
+      meter.fftSize = 4096;
+      src.connect(g);
+      g.connect(meter);
+      meter.connect(ctx.destination);
+      const t0 = ctx.currentTime + Math.max(0, (whenWall - Date.now()) / 1000);
+      if (S.test) {
+        g.gain.setValueAtTime(SoundGen.TEST_START, t0);
+        g.gain.linearRampToValueAtTime(1, t0 + SoundGen.TEST_RAMP_SEC);
+      }
+      const samples = new Float32Array(meter.fftSize);
+      src.start(t0);
+      snd.wa = { src, g, meter, samples, whenWall, t0 };
+      snd.dirty = false;
+    } catch (_) { snd.dirty = true; addEvent('音を予約できませんでした。'); }
+  }
+  function waKeepSchedule() {
+    if (!active() || !running() || snd.route === 'media') return;
+    const when = waiting() ? targetTime() : Date.now();
+    if (snd.dirty || !snd.wa) { waStartAt(when); return; }
+    if (waiting()) {
+      const expected = snd.ctx.currentTime + (when - Date.now()) / 1000;
+      if (snd.wa.whenWall !== when || Math.abs(expected - snd.wa.t0) > 0.5) waStartAt(when);
+    }
+  }
+  function checkContext() {
+    if (!active()) return;
+    if (!running()) {
+      snd.dirty = true;
+      resumeCtx();
+    } else if (snd.route === 'media') {
+      snd.dirty = false;  // 切り替え済みの鳴動を Web Audio に戻さない。
+    } else if (waiting() && due()) {
+      startRinging();
+    } else {
+      waKeepSchedule();
+    }
+    render();
+  }
+  function restoreSound() {
+    if (!active()) return;
+    // タップ内で完結させる。古い close() の完了を待つと Safari の操作許可が失われる。
+    const replace = !running();
+    if (replace && snd.ctx) {
+      const old = snd.ctx;
+      old.onstatechange = null;
+      waStop();
+      stopWarning();
+      snd.ctx = snd.buf = snd.warnBuffer = null;
+      try { if (old.state !== 'closed') old.close().catch(() => {}); } catch (_) {}
+    }
+    snd.dirty = true;
+    unlock();
+    if (waiting() && due()) startRinging();
+    // 新しい時計がまだ停止中でも、同じタップで予約する。再開時にずれを再確認する。
+    if (replace && !running() && snd.route !== 'media') {
+      waStartAt(waiting() ? targetTime() : Date.now(), true);
+    }
+    checkContext();
+    syncMedia(true);
+    requestWake();
+  }
+  function webPeak() {
+    const w = snd.wa;
+    if (!w) return 0;
+    try {
+      w.meter.getFloatTimeDomainData(w.samples);
+      let peak = 0;
+      for (const v of w.samples) peak = Math.max(peak, Math.abs(v));
+      return peak;
+    } catch (_) { return 0; }
+  }
+  function selectRoute(route) {
+    if (route === 'media') waStop();
+    else if (snd.route === 'media' && snd.el) snd.el.pause();
+    snd.route = route;
+    snd.switched = route !== (mediaFirst ? 'media' : 'web');
+    syncMedia();
+    if (route === 'web' && running() && (snd.dirty || !snd.wa || snd.wa.t0 > snd.ctx.currentTime + 0.05)) {
+      waStartAt(Date.now());
+    }
+    snd.lastClock = snd.ctx ? snd.ctx.currentTime : 0;
+    snd.lastMedia = snd.el ? snd.el.currentTime : 0;
+    snd.sampleAt = performance.now();
+    snd.bad = 0;
+  }
+  function watchdog() {
+    const now = performance.now();
+    if (now - snd.sampleAt < 450) return;
+    snd.sampleAt = now;
+    const clock = snd.ctx ? snd.ctx.currentTime : 0;
+    const media = snd.el ? snd.el.currentTime : 0;
+    // 再生位置は今回の差分で判定する。前回の stalled を使うと、一度の停止を二度数えてしまう。
+    const good = snd.route === 'web'
+      ? running() && clock - snd.lastClock >= 0.3 && webPeak() > 0.1
+      : mediaReady() && snd.mediaMode === 'alarm' && media !== snd.lastMedia;
+    snd.lastClock = clock;
+    snd.lastMedia = media;
+    snd.bad = good ? 0 : snd.bad + 1;
+    if (snd.bad < 2) return;
+    // 動作中の経路を優先する。元の経路が復旧しただけでは切り替えない。
+    if (snd.route === 'web') selectRoute('media');
+    else if (running() && snd.buf) selectRoute('web');
+    else syncMedia(true);
+  }
+
+  // 「ピンポーン」はどちらか一方だけで鳴らす。音量は SoundGen 側で制限。
+  function stopWarning() {
+    if (!snd.warning) return;
+    try { snd.warning.stop(); } catch (_) {}
+    snd.warning.disconnect();
+    snd.warning = null;
+  }
+  function webWarning() {
+    if (!running() || snd.warning || !snd.warnData) return;
+    try {
+      if (!snd.warnBuffer) {
+        snd.warnBuffer = snd.ctx.createBuffer(1, snd.warnData.length, 22050);
+        snd.warnBuffer.getChannelData(0).set(snd.warnData);
+      }
+      const src = snd.ctx.createBufferSource();
+      src.buffer = snd.warnBuffer;
+      src.loop = true;
+      src.connect(snd.ctx.destination);
+      src.start();
+      snd.warning = src;
+    } catch (_) { addEvent('警告音を鳴らせません。'); }
+  }
+  function updateHealth() {
+    const now = performance.now(), el = snd.el;
+    if (el && now - snd.mediaSampleAt >= 450) {
+      snd.stalled = el.currentTime === snd.mediaClock;
+      snd.mediaClock = el.currentTime;
+      snd.mediaSampleAt = now;
+    }
+    const ctxBad = !running() || (waiting() && !scheduled()) || (snd.route === 'web' && !snd.wa);
+    const mediaBad = !mediaOk();
+    snd.ctxSince = ctxBad ? (snd.ctxSince ?? now) : null;
+    snd.mediaSince = mediaBad ? (snd.mediaSince ?? now) : null;
+    snd.fault = [snd.ctxSince, snd.mediaSince].some(t => t !== null && now - t >= 10000);
+    // <audio> 自体が止まっていたら、動いている Web Audio から通知。
+    // 電話等で両方が止まっていれば、赤帯を残し、復帰を試し続ける。
+    if (mediaBad && running() && (snd.fault || (waiting() && document.hidden))) webWarning();
+    else stopWarning();
+    syncMedia();
+    if (!wake.lock && !document.hidden && now - wake.lastTry >= 10000) requestWake();
+  }
+
+  async function requestWake() {
+    if (!active() || document.hidden || wake.busy || wake.lock) return;
+    wake.lastTry = performance.now();
+    if (!window.isSecureContext || !navigator.wakeLock) {
+      wake.status = window.isSecureContext ? '非対応' : 'HTTPSが必要';
+      render();
+      return;
+    }
+    wake.busy = true;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      if (!active() || document.hidden) { await lock.release(); return; }
+      wake.lock = lock;
+      wake.status = '有効';
+      lock.addEventListener('release', () => {
+        if (wake.lock !== lock) return;
+        wake.lock = null;
+        wake.status = '解除されました';
+        if (active() && !document.hidden) setTimeout(requestWake, 300);
+        render();
+      });
+    } catch (_) { wake.status = '取得できません'; }
+    finally { wake.busy = false; render(); }
+  }
+  function releaseWake() {
+    const lock = wake.lock;
+    wake.lock = null;
+    wake.status = '未取得';
+    if (lock) lock.release().catch(() => {});
+  }
+
+  // 新規セットと復旧を分離し、復旧では回数・次の鳴動時刻を一切初期化しない。
+  function arm(target, test) {
+    if (pending()) return;
+    Object.assign(S, { mode: 'armed', target, test, snoozeLeft: SNOOZE_MAX, snoozeUntil: 0 });
+    save();
+    activate();
+  }
+  function activate() {
+    // タイマーが止まっていた間に期限を超えている場合も、タップ直前に検査する。
+    if (expireRecovery()) { render(); return; }
+    S.recovering = false;
+    S.lastTick = Date.now();
+    Object.assign(snd, { route: null, switched: false, dirty: true, ctxSince: null, mediaSince: null,
+      bad: 0, fault: false, mediaError: false, stalled: false, mediaClock: -1 });
+    unlock();
+    if (due()) {
+      startRinging();
+    } else {
+      syncMedia();
+      waKeepSchedule();
+      setMediaSession('アラーム待機中 ' + fmtHM(targetTime()));
+    }
+    requestWake();
+    updateHealth();
+    render();
+  }
+  function startRinging() {
+    if (!active() || snd.route) return;
+    cancelHold();
+    S.mode = 'ringing';
+    save();
+    // 予約が既に鳴っていれば触らない。audioSession がない場合だけ順番を逆にする。
+    selectRoute(mediaFirst ? 'media' : 'web');
+    requestWake();
+    setMediaSession('アラーム鳴動中');
+    render();
+  }
+  function snooze() {
+    if (S.mode !== 'ringing' || !active() || S.math || S.snoozeLeft <= 0) return;
+    cancelHold();
+    waStop();
+    S.snoozeLeft--;
+    S.mode = 'snoozing';
+    S.snoozeUntil = Date.now() + S.snoozeMin * 60000;
+    snd.route = null;
+    snd.switched = false;
+    snd.bad = 0;
+    save();
+    syncMedia();
+    resumeCtx(true);
+    waKeepSchedule();
+    setMediaSession('スヌーズ中 ' + fmtHM(S.snoozeUntil));
+    render();
+  }
+  function finish(cancelled) {
+    cancelHold();
+    S.mode = cancelled ? 'setup' : 'done';
+    S.recovering = S.math = false;
+    S.hiddenAt = 0;
+    S.events = [];
+    snd.route = null;
+    waStop();
+    stopWarning();
+    setMedia('off');
+    setMediaSession(null);
+    releaseWake();
+    save();
+    $('doneMsg').textContent = S.test ? 'テストを終了しました。音量と出力先を確認してから本番をセットしてください。'
+      : fmtHM(S.target) + ' のアラームを止めました。';
+    $('btnAgain').textContent = fmtHM(nextTarget(S.hhmm)) + ' にもう一度セット';
+    render();
+  }
+  function cancelAlarm() {
+    // 長押しの途中で時刻を過ぎても計算を飛ばさない。
+    if (canCancel()) finish(true);
+    else if (pending()) tick();
+  }
+
+  // 同じ問題で再入力。スヌーズ中に時刻をまたいでも、完了済みの問題は残す。
+  function newProblem() {
+    const plus = Math.random() < 0.5;
+    const a = plus ? rnd(10, 99) : rnd(21, 99);
+    const b = plus ? rnd(10, 99) : rnd(10, a - 1);
+    S.problem = { text: a + (plus ? ' ＋ ' : ' − ') + b, answer: plus ? a + b : a - b };
+    S.input = '';
+  }
+  function openMath() {
+    if (expireRecovery()) { render(); return; }
+    if (!pending() || canCancel() || S.math) return;
+    // 復旧画面からの取り消しでは、計算中も recovering を維持し、音を一切起動しない。
+    S.math = true;
+    S.mathOk = 0;
+    newProblem();
+    $('mathMsg').textContent = '';
+    render();
+  }
+  function onKey(key) {
+    if (expireRecovery()) { render(); return; }
+    if (!S.math || !pending()) return;
+    if (key === 'del') S.input = S.input.slice(0, -1);
+    else if (key === 'ok') {
+      if (!S.input) return;
+      const correct = Number(S.input) === S.problem.answer;
+      if (correct && ++S.mathOk === MATH_NEED) { finish(S.recovering); return; }
+      if (correct) newProblem();
+      else S.input = '';
+      $('mathMsg').className = correct ? 'ok' : 'ng';
+      $('mathMsg').textContent = correct ? '正解！ あと1問' : '違います。この問題をもう一度';
+    } else if (/^\d$/.test(key) && S.input.length < 3) S.input += key;
+    renderMath();
+  }
+  function renderMath() {
+    $('mathProg').textContent = (S.recovering ? '無音で取り消し　' : '停止までの計算　') + (S.mathOk + 1) + ' / ' + MATH_NEED + ' 問';
+    $('prob').textContent = S.problem.text + ' = ?';
+    $('ans').textContent = S.input || '　';
+    $('mathBack').textContent = S.recovering ? '復旧画面に戻る（無音）' : waiting() ? 'スヌーズに戻る' : '戻る（音は続きます）';
+  }
+
+  let hold = null;
+  function cancelHold() {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    cancelAnimationFrame(hold.frame);
+    hold.btn.style.removeProperty('--progress');
+    hold = null;
+  }
+  function bindHold(btn, seconds, allowed, complete) {
+    btn.addEventListener('pointerdown', e => {
+      if (!allowed() || hold || !e.isPrimary || e.button !== 0) return;
+      e.preventDefault();
+      const start = performance.now(), ms = seconds * 1000;
+      const token = hold = { btn, pointer: e.pointerId };
+      const draw = () => {
+        if (hold !== token) return;
+        if (!allowed() || document.hidden) { cancelHold(); return; }
+        btn.style.setProperty('--progress', Math.min(1, (performance.now() - start) / ms));
+        token.frame = requestAnimationFrame(draw);
+      };
+      token.timer = setTimeout(() => {
+        if (hold !== token) return;
+        cancelHold();
+        if (!document.hidden && allowed()) complete();
+      }, ms);
+      draw();
+    });
+    // iPhone は指が外れても暗黙の pointer capture が続くため、位置も確かめる。
+    btn.addEventListener('pointermove', e => {
+      if (!hold || hold.pointer !== e.pointerId) return;
+      const r = btn.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) cancelHold();
+    });
+    for (const event of ['pointerup','pointerleave','pointercancel','lostpointercapture']) {
+      btn.addEventListener(event, e => { if (hold && hold.pointer === e.pointerId) cancelHold(); });
+    }
+    btn.addEventListener('click', e => e.preventDefault());
+  }
+
+  function tick() {
+    const now = Date.now();
+    if (active()) {
+      if (S.lastTick && now - S.lastTick > 5000) {
+        addEvent(fmtHMS(S.lastTick) + '〜' + fmtHMS(now) + ' の間、ページが止まっていました。');
+      }
+      S.lastTick = now;
+      if (waiting() && due()) startRinging();
+      if (waiting()) waKeepSchedule();
+      if (S.mode === 'ringing') watchdog();
+      updateHealth();
+    }
+    render();
+  }
+
+  let lastShift = 0, lastPanel = '', wasInterrupted = false;
+  function status(id, text, color) {
+    $(id).textContent = text;
+    $(id).className = color;
+  }
+  function renderWaiting() {
+    const t = targetTime(), snoozing = S.mode === 'snoozing';
+    const ready = scheduled(), media = mediaOk();
+    const headline = !ready ? '音の予約を確認してください' : !media ? '再生の準備を確認してください'
+      : snoozing ? 'スヌーズ中・残り' + S.snoozeLeft + '回' : (S.test ? 'テスト ' : '') + 'セット済み';
+    status('armState', headline, !ready || !media ? 'ng' : wake.lock ? 'ok' : 'mid');
+    $('armClock').textContent = fmtHM(Date.now());
+    $('armTarget').textContent = dayTime(t);
+    $('armLeft').textContent = leftText(t);
+    status('waState', ready ? '予約済み' : '未完了', ready ? 'ok' : 'ng');
+    status('mediaState', media ? '再生中' : '要確認', media ? 'ok' : 'ng');
+    status('wakeState', wake.status, wake.lock ? 'ok' : 'mid');
+    $('armWarn').hidden = !S.events.length;
+    $('armWarn').textContent = S.events.join('\n');
+    status('armTips', wake.lock ? 'このページを開いたまま、画面を消さずに置いてください。'
+      : '画面キープが無効です。自動ロックを「なし」にして、画面を消さないでください。', wake.lock ? 'small' : 'mid');
+    $('btnCancel').hidden = !canCancel();
+    $('btnSnoozeStop').hidden = canCancel();
+    if (Date.now() - lastShift > 60000) {
+      lastShift = Date.now();
+      $('armBox').style.transform = 'translate(' + rnd(-5,5) + 'px,' + rnd(-6,6) + 'px)';
+    }
+  }
+  function renderRecovery() {
+    const passed = due(), t = targetTime(), can = canCancel();
+    $('recTitle').textContent = passed ? 'アラームの時刻です' : '再読み込みを検知';
+    $('recMsg').textContent = '音の準備が止まりました。' + (passed ? fmtHM(t) + ' のアラームを今すぐ鳴らしてください。'
+      : dayTime(t) + ' に鳴らすには再セットが必要です。') +
+      ' スヌーズは残り' + S.snoozeLeft + '回です。';
+    $('btnRecover').textContent = passed ? '今すぐ鳴らす' : (S.mode === 'snoozing' ? 'スヌーズを再開' : 'もう一度セット');
+    $('btnRecoverCancel').hidden = !can;
+    $('btnRecoverHome').hidden = can;
+    if (!can) cancelHold();
+  }
+  function renderRing() {
+    $('ringTitle').textContent = S.test ? 'テスト中' : '起きて！';
+    $('ringTime').textContent = fmtHM(Date.now());
+    $('ringStatus').textContent = (snd.switched ? '予備の音に切り替えました' : 'アラーム作動中') +
+      (snd.route === 'web' ? '（予約音）' : '（メディア音）');
+    $('ringWarn').hidden = snd.bad === 0 && mediaOk() && !snd.mediaError;
+    $('ringWarn').textContent = snd.bad ? '音が出ていない可能性があります。' : 'メディアの再生が止まっています。';
+    $('btnSnooze').disabled = !S.snoozeLeft;
+    $('btnSnooze').textContent = S.snoozeLeft ? 'スヌーズ ' + S.snoozeMin + '分（あと' + S.snoozeLeft + '回）' : 'スヌーズは残り0回です';
+  }
+  function render() {
+    expireRecovery();
+    $('missed').hidden = S.mode !== 'missed';
+    $('setup').hidden = S.mode !== 'setup';
+    $('done').hidden = S.mode !== 'done';
+    $('active').hidden = !pending();
+    if (!pending()) {
+      lastPanel = '';
+      if (S.mode === 'setup') {
+        const value = $('time').value;
+        $('btnSet').disabled = !validTime(value);
+        if (!validTime(value)) $('setupInfo').textContent = '時刻を選んでください';
+        else {
+          const t = nextTarget(value);
+          $('setupInfo').textContent = dayTime(t) + '\n' + leftText(t);
+        }
+      }
+      return;
+    }
+    const panel = S.math ? 'math' : S.recovering ? 'recover' : waiting() ? 'armed' : 'ring';
+    const interrupted = active() && (!running() || (waiting() && !scheduled()) ||
+      (snd.route === 'web' && !snd.wa) || snd.mediaError || snd.stalled || (snd.el && snd.el.paused) || snd.bad >= 2);
+    if (panel !== lastPanel || (interrupted && !wasInterrupted)) {
+      $('active').scrollTop = 0;
+      cancelHold();
+    }
+    lastPanel = panel;
+    wasInterrupted = interrupted;
+    for (const id of ['armed','ring','recover','math']) $(id).hidden = panel !== id;
+    const flashing = panel === 'ring' || (panel === 'recover' && due());
+    const style = FLASH_STYLE === 'choose' ? S.flash : FLASH_STYLE;
+    // 待機時は全面警告。鳴動時は光を維持し、中断は上部の帯で知らせる。
+    $('active').className = flashing ? style : interrupted && waiting() ? 'interrupted' : '';
+    $('interruption').hidden = !interrupted;
+    $('interruptTitle').textContent = snd.route === 'media' && mediaOk() && !snd.bad
+      ? '予約音が中断・メディア音で再生中'
+      : snd.route === 'web' && running() && snd.wa && !snd.bad ? 'メディア音が中断・予約音で再生中' : '音が中断しています';
+    $('restoreMsg').textContent = !running() ? '音の部品が停止中です。下のボタンで再開してください。'
+      : waiting() && !scheduled() ? 'まだ音を予約できていません。' : '一部の音を再生できません。もう一度お試しください。';
+    $('fault').hidden = !active() || !snd.fault;
+    $('alerts').hidden = $('interruption').hidden && $('fault').hidden;
+    $('fault').textContent = '音の異常が10秒以上続いています。時計アプリのアラームも確認してください。';
+    if (panel === 'recover') renderRecovery();
+    if (panel === 'armed') renderWaiting();
+    if (panel === 'ring') renderRing();
+    if (panel === 'math') renderMath();
+  }
+  function renderSettings() {
+    for (const b of document.querySelectorAll('#snoozeRow button')) {
+      b.setAttribute('aria-pressed', String(+b.dataset.min === S.snoozeMin));
+    }
+    $('flashChoice').hidden = FLASH_STYLE !== 'choose';
+    $('fixedFlash').hidden = FLASH_STYLE === 'choose';
+    $('fixedFlash').textContent = FLASH_STYLE === 'slow' ? '光は2.5秒周期でゆっくり明暗を繰り返します。' : '光は白黒で1秒に2回点滅します。';
+    for (const b of document.querySelectorAll('#flashRow button')) {
+      b.setAttribute('aria-pressed', String(b.dataset.style === S.flash));
+    }
+  }
+  function renderEnv() {
+    const canWake = !!(navigator.wakeLock && window.isSecureContext);
+    $('env').innerHTML = '画面キープ　' + (canWake ? '<b class="ok">対応</b>' : '<b class="mid">利用不可</b>（HTTPSと対応するSafariが必要です）') +
+      '<br>マナーモード対策　' + (mediaFirst ? '<b class="mid">メディア音を優先</b>' : '<b class="ok">再生用の設定を使用</b>') +
+      '<br>開き方　' + (location.protocol === 'https:' ? 'HTTPS' : 'HTTPS以外') +
+      '<br>iOSの確認　設定 → 一般 → 情報 → iOSバージョン';
+  }
+
+  function tap(id, fn) { $(id).addEventListener('click', fn); }
+  $('time').addEventListener('input', () => {
+    if (validTime($('time').value)) { S.hhmm = $('time').value; save(); }
+    render();
+  });
+  for (const b of document.querySelectorAll('#snoozeRow button')) {
+    b.addEventListener('click', () => { S.snoozeMin = +b.dataset.min; save(); renderSettings(); });
+  }
+  for (const b of document.querySelectorAll('#flashRow button')) {
+    b.addEventListener('click', () => { S.flash = b.dataset.style; save(); renderSettings(); });
+  }
+  tap('btnSet', () => {
+    if (!validTime($('time').value)) return;
+    S.hhmm = $('time').value;
+    arm(nextTarget(S.hhmm), false);
+  });
+  tap('btnTest', () => arm(Date.now() + 10000, true));
+  tap('btnSnooze', snooze);
+  tap('btnStop', openMath);
+  tap('btnSnoozeStop', openMath);
+  tap('btnRecover', () => { if (S.recovering) activate(); });
+  tap('btnRecoverHome', openMath);
+  tap('btnRestore', restoreSound);
+  tap('mathBack', () => { S.math = false; render(); });
+  for (const b of document.querySelectorAll('#pad button')) {
+    b.addEventListener('click', () => onKey(b.dataset.k));
+  }
+  tap('btnAgain', () => arm(nextTarget(S.hhmm), false));
+  for (const id of ['btnHome', 'btnMissedHome']) {
+    tap(id, () => { if (!pending()) { S.mode = 'setup'; save(); render(); } });
+  }
+  for (const id of ['btnCancel','btnRecoverCancel']) bindHold($(id), 2, canCancel, cancelAlarm);
+  if (EMERGENCY_STOP_SEC > 0) {
+    const btn = document.createElement('button'), label = document.createElement('span');
+    btn.id = 'btnEmergency';
+    btn.className = 'hold';
+    label.textContent = '緊急停止（' + EMERGENCY_STOP_SEC + '秒長押し）';
+    btn.appendChild(label);
+    $('emergency').appendChild(btn);
+    $('emergency').hidden = false;
+    bindHold(btn, EMERGENCY_STOP_SEC, () => active() && S.mode === 'ringing' && !S.math, () => finish(false));
+  }
+  $('active').addEventListener('click', e => {
+    if (!active() || e.target.closest('button')) return;
+    if (!running() || !mediaOk()) restoreSound();
+    else requestWake();
+  });
+  window.addEventListener('beforeunload', e => {
+    if (pending()) { e.preventDefault(); e.returnValue = ''; }
+  });
+  window.addEventListener('blur', cancelHold);
+  window.addEventListener('pagehide', cancelHold);
+  document.addEventListener('visibilitychange', () => {
+    cancelHold();
+    if (document.hidden) {
+      if (active()) S.hiddenAt = Date.now();
+      if (active() && waiting()) syncMedia();
+    } else {
+      if (S.hiddenAt && active()) addEvent(fmtHMS(S.hiddenAt) + '〜' + fmtHMS(Date.now()) + ' の間、画面が消えていました。');
+      S.hiddenAt = 0;
+      if (active()) { requestWake(); checkContext(); }
+      tick();
+    }
+  });
+  window.addEventListener('pageshow', tick);
+  window.addEventListener('focus', tick);
+  function boot() {
+    loadSaved();
+    $('time').value = S.hhmm;
+    setSession();
+    renderSettings();
+    renderEnv();
+    render();
+    setInterval(tick, 500);
+    setInterval(checkContext, 1000);
+    setTimeout(() => { try { ensureSounds(); } catch (_) { /* タップ時に再試行 */ } }, 30);
+  }
+  boot();
+})();
+</script>
+</body>
+</html>
